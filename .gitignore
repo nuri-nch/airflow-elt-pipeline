@@ -1,0 +1,25 @@
+# Python / venv
+.venv/
+__pycache__/
+*.pyc
+
+# Airflow runtime
+airflow/logs/
+airflow/*.db
+airflow/*.pid
+
+# Datos locales (raw/quality/standardized)
+data/raw/
+data/quality/
+data/standardized/
+data/tmp/
+*.parquet
+*.jsonl
+
+# Credenciales y variables
+*.env
+airflow/.env
+
+# Docker artefacts locales
+**/.DS_Store
+**/Thumbs.db

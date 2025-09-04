@@ -1,0 +1,64 @@
+#version: "3.8"
+
+x-airflow-common: &airflow-common
+  build:
+    context: ./airflow
+    dockerfile: docker/Dockerfile
+  env_file:
+    - ./airflow/.env
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__FERNET_KEY: "zFvrBYXZWUK4USWIHEUHTtmgaaJ2qVc-RZFU8F69Tjk="
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+    AIRFLOW__LOGGING__BASE_LOG_FOLDER: /opt/airflow/logs
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: 30
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+    _AIRFLOW_DB_UPGRADE: "true"
+    _AIRFLOW_WWW_USER_CREATE: "true"
+    _PIP_ADDITIONAL_REQUIREMENTS: ""
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+    - ./airflow/plugins:/opt/airflow/plugins
+    - ./data/raw:/opt/airflow/data/raw
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    - postgres
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  airflow-init:
+    <<: *airflow-common
+    command: >
+      bash -c "airflow db upgrade &&
+               airflow users create --username $${_AIRFLOW_WWW_USER_USERNAME}
+               --password $${_AIRFLOW_WWW_USER_PASSWORD}
+               --firstname admin --lastname user
+               --role Admin --email admin@example.com || true"
+
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: ["bash", "-c", "airflow scheduler"]
+    restart: always
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: ["bash", "-c", "airflow webserver"]
+    ports:
+      - "8085:8080"
+    restart: always
+
+volumes:
+  pgdata:
+  
