@@ -1,133 +1,116 @@
-from datetime import datetime, timedelta
+
+# -*- coding: utf-8 -*-
+from datetime import datetime
 from airflow import DAG
 from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import ShortCircuitOperator
+from airflow.operators.python import ShortCircuitOperator, PythonOperator
 from airflow.providers.snowflake.operators.snowflake import SnowflakeOperator
+from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
 from airflow.utils.task_group import TaskGroup
 
-default_args = {
-    "owner": "data-eng",
-    "retries": 3,
-    "retry_exponential_backoff": True,
-    "retry_delay": timedelta(minutes=2),
-    "max_retry_delay": timedelta(minutes=10),
-    "depends_on_past": False,
-}
+from utils.helpers import DEFAULT_ARGS, table_has_rows
+from utils.sql_queries import (
+    CREATE_REVIEWS_STAGE_AND_RAW,
+    COPY_REVIEWS_RAW_FROM_STAGE,
+    CREATE_STG_REVIEWS_TABULAR,
+    CREATE_CORE_FACT_REVIEWS_MONTHLY,
+    CREATE_GOLD_MART_REVIEWS,
+    CREATE_QA_COUNTS_REVIEWS,
+)
 
-def has_files_in_stage():
-    # Guardia opcional: si querés validar que hay archivos en el stage antes de COPY.
-    # Para simplificar devolvemos True. Podrías consultar con una query y usar Hook para contar archivos.
-    return True
+def qa_check_reviews_fn(**context):
+    hook = SnowflakeHook(snowflake_conn_id="snowflake_default")
+    rows = hook.get_records("SELECT test, m1, m2, m3 FROM QA.TEST_SUMMARY_REVIEWS")
+    failing = [(t, m1, m2, m3) for (t, m1, m2, m3) in rows
+               if any([(m1 or 0) > 0, (m2 or 0) > 0, (m3 or 0) > 0])]
+    if failing:
+        raise Exception(f"QA (reviews) failed: {failing}")
 
 with DAG(
     dag_id="elt_reviews",
-    description="ELT de reviews JSON (idempotente, guardias y QA)",
+    description="ELT reviews (JSON): RAW -> STG -> CORE -> GOLD -> QA",
     start_date=datetime(2025, 9, 1),
     schedule="@daily",
     catchup=False,
     max_active_runs=1,
-    default_args=default_args,
-    tags=["elt","reviews"],
+    default_args=DEFAULT_ARGS,
+    tags=["elt", "reviews"],
 ) as dag:
 
     start = EmptyOperator(task_id="start")
 
-    guard_stage = ShortCircuitOperator(
-        task_id="guard_has_files_in_stage",
-        python_callable=has_files_in_stage,
-    )
-
+    # STAGING
     with TaskGroup(group_id="staging") as staging:
-        create_stage_ff = SnowflakeOperator(
-            task_id="create_stage_and_file_formats",
+        create_stage_raw = SnowflakeOperator(
+            task_id="create_stage_and_raw",
             snowflake_conn_id="snowflake_default",
-            sql=[
-                "use schema STG;",
-                """
-                create or replace file format STG.JSON_STD
-                  type = json
-                  strip_outer_array = true;
-                """,
-                "create or replace stage STG.REVIEWS_STAGE file_format = STG.JSON_STD;",
-                "create or replace table STG.REVIEWS_RAW (payload variant);",
-            ],
+            sql=CREATE_REVIEWS_STAGE_AND_RAW,
         )
-
-        copy_into_raw = SnowflakeOperator(
-            task_id="copy_into_raw",
+        copy_raw = SnowflakeOperator(
+            task_id="copy_raw_from_stage",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            copy into STG.REVIEWS_RAW
-            from @STG.REVIEWS_STAGE
-            file_format = (format_name = STG.JSON_STD)
-            on_error = 'CONTINUE';
-            """,
+            sql=COPY_REVIEWS_RAW_FROM_STAGE,
         )
-
         to_tabular = SnowflakeOperator(
             task_id="to_tabular",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            create or replace table STG.REVIEWS as
-            select
-              try_to_number( to_varchar(payload:"listing_id") )  as listing_id,
-              try_to_date(   to_varchar(payload:"review_date") ) as review_date,
-              try_to_number( to_varchar(payload:"reviewer_id") ) as reviewer_id
-            from STG.REVIEWS_RAW
-            where payload:"listing_id" is not null;
-            """,
+            sql=CREATE_STG_REVIEWS_TABULAR,
         )
+        create_stage_raw >> copy_raw >> to_tabular
 
-        create_stage_ff >> copy_into_raw >> to_tabular
+    # Guardia: requiere que STG.REVIEWS tenga filas
+    guard_has_data = ShortCircuitOperator(
+        task_id="guard_has_stg_reviews",
+        python_callable=lambda: table_has_rows("STG.REVIEWS"),
+    )
 
+    # CORE
     with TaskGroup(group_id="core") as core:
         fact_monthly = SnowflakeOperator(
-            task_id="fact_reviews_monthly",
+            task_id="create_core_fact_reviews_monthly",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            create or replace table CORE.FACT_REVIEWS_MONTHLY as
-            select
-              listing_id,
-              date_trunc(month, review_date) as month,
-              count(*) as reviews_count
-            from STG.REVIEWS
-            group by 1,2;
-            """,
+            sql=CREATE_CORE_FACT_REVIEWS_MONTHLY,
         )
 
+    # GOLD
     with TaskGroup(group_id="gold") as gold:
-        mart_reviews_district = SnowflakeOperator(
-            task_id="mart_reviews_by_district_month",
+        mart_reviews = SnowflakeOperator(
+            task_id="create_gold_reviews",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            create or replace table GOLD.MART_REVIEWS_BY_DISTRICT_MONTH as
-            select
-              d.district_name,
-              fr.month,
-              sum(fr.reviews_count) as total_reviews
-            from CORE.FACT_REVIEWS_MONTHLY fr
-            join CORE.FACT_LISTINGS_SNAPSHOT f on fr.listing_id = f.listing_id
-            join CORE.DIM_NEIGHBOURHOOD n on f.neighbourhood_key = n.neighbourhood_key
-            join CORE.DIM_DISTRICT d on n.district_key = d.district_key
-            group by 1,2
-            order by 2,1;
-            """,
+            sql=CREATE_GOLD_MART_REVIEWS,
         )
 
-    qa_counts = SnowflakeOperator(
-        task_id="qa_counts_reviews",
+    # QA: genera summary de métricas/controles
+    qa = SnowflakeOperator(
+        task_id="create_qa_counts_reviews",
         snowflake_conn_id="snowflake_default",
-        sql="""
-        create schema if not exists QA;
-        create or replace view QA.COUNTS_REVIEWS as
-        select 'STG.REVIEWS' as object_name, count(*) as row_count from STG.REVIEWS
-        union all
-        select 'CORE.FACT_REVIEWS_MONTHLY', count(*) from CORE.FACT_REVIEWS_MONTHLY
-        union all
-        select 'GOLD.MART_REVIEWS_BY_DISTRICT_MONTH', count(*) from GOLD.MART_REVIEWS_BY_DISTRICT_MONTH;
-        """,
+        sql=CREATE_QA_COUNTS_REVIEWS,
+    )
+
+    # Persistir snapshot de QA en QA.TEST_RUNS
+    persist_qa_reviews = SnowflakeOperator(
+        task_id="persist_qa_reviews",
+        snowflake_conn_id="snowflake_default",
+        sql=[
+            """
+            DELETE FROM QA.TEST_RUNS
+            WHERE dag_id='{{ dag.dag_id }}' AND run_id='{{ run_id }}';
+            """,
+            """
+            INSERT INTO QA.TEST_RUNS(dag_id, run_id, checked_at, test_group, m1, m2, m3)
+            SELECT '{{ dag.dag_id }}', '{{ run_id }}', CURRENT_TIMESTAMP(), test, m1, m2, m3
+            FROM QA.TEST_SUMMARY_REVIEWS;
+            """
+        ],
+    )
+
+    # Check final: si hay fallos en métricas, romper el DAG
+    qa_check_reviews = PythonOperator(
+        task_id="qa_check_reviews",
+        python_callable=qa_check_reviews_fn,
     )
 
     end = EmptyOperator(task_id="end", trigger_rule="all_done")
 
-    start >> guard_stage >> staging >> core >> gold >> qa_counts >> end
+    # Cadena completa
+    start >> staging >> guard_has_data >> core >> gold >> qa >> persist_qa_reviews >> qa_check_reviews >> end

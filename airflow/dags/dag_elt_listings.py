@@ -1,233 +1,131 @@
 from datetime import datetime, timedelta
-from pathlib import Path
-import pandas as pd
-import os
 
 from airflow import DAG
-from airflow.operators.python import PythonOperator, get_current_context
 from airflow.operators.empty import EmptyOperator
-from airflow.operators.python import ShortCircuitOperator
+from airflow.operators.python import ShortCircuitOperator, PythonOperator
 from airflow.providers.snowflake.operators.snowflake import SnowflakeOperator
+from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
 from airflow.utils.task_group import TaskGroup
-from airflow.exceptions import AirflowFailException
 
-RAW_DIR = "/opt/airflow/data/raw"
+from utils.helpers import DEFAULT_ARGS, table_has_rows
+from utils.sql_queries import (
+    CREATE_STG_LISTINGS,
+    LOAD_STG_LISTINGS_NOOP,  # reemplazar por COPY INTO si usás stage
+    CREATE_CORE_DIMS,
+    MERGE_CORE_FACT_LISTINGS,
+    CREATE_GOLD_MARTS_LISTINGS,
+    CREATE_QA_COUNTS_LISTINGS,
+)
 
-def _on_fail_callback(context):
-    # placeholder: acá podrías enviar Slack/Email, registrar eventos, etc.
-    ti = context["ti"]
-    print(f"[ALERT] Task failed: {ti.task_id} - run_id={ti.run_id}")
+# --- Ajustes para usar nombres calificados (DB.SCHEMA.OBJ) ---
+DB = "AIRBNB_DWH"
+SCHEMA_QA = f"{DB}.QA"
+SCHEMA_STG = f"{DB}.STG"
 
-default_args = {
-    "owner": "data-eng",
-    "depends_on_past": False,
-    "retries": 3,
-    "retry_exponential_backoff": True,
-    "max_retry_delay": timedelta(minutes=10),
-    "retry_delay": timedelta(minutes=2),
-    "on_failure_callback": _on_fail_callback,
-}
-
-def extract_listings(**_):
-    """Mock de extracción (idempotente: mismo nombre por fecha)."""
-    Path(RAW_DIR).mkdir(parents=True, exist_ok=True)
-    df = pd.DataFrame([{
-        "id": 2539,
-        "name": "Clean & quiet apt home by the park",
-        "host_id": 2787,
-        "host_name": "John",
-        "neighbourhood_group": "Brooklyn",
-        "neighbourhood": "Kensington",
-        "latitude": 40.64749,
-        "longitude": -73.97237,
-        "room_type": "Private room",
-        "price": 149,
-        "minimum_nights": 1,
-        "number_of_reviews": 9,
-        "last_review": "2018-10-19",
-        "reviews_per_month": 0.21,
-        "calculated_host_listings_count": 6,
-        "availability_365": 365
-    }])
-    out = Path(RAW_DIR) / f"listings_{datetime.now().strftime('%Y%m%d')}.csv"
-    df.to_csv(out, index=False, encoding="utf-8")
-    print(f"[extract] generated: {out}")
-
-def has_fresh_data(**_):
-    """Guardia: si no hay archivos de hoy, corto el DAG (evita ejecutar cargas inútiles)."""
-    today = datetime.now().strftime('%Y%m%d')
-    candidates = list(Path(RAW_DIR).glob(f"listings_{today}.csv"))
-    print(f"[guard] found files: {candidates}")
-    return len(candidates) > 0  # True → sigue; False → corta downstream
-
-def compute_batch_id(**_):
-    """Publica en XCom un batch_id derivado de la fecha/hora."""
-    batch_id = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
-    print(f"[batch] {batch_id}")
-    return batch_id
+def qa_check_fn(**context):
+    hook = SnowflakeHook(snowflake_conn_id="snowflake_default")
+    # vista QA normalizada (test, m1, m2, m3) usando nombre calificado
+    rows = hook.get_records(f"SELECT test, m1, m2, m3 FROM {SCHEMA_QA}.TEST_SUMMARY")
+    failures = [(t, m1, m2, m3) for (t, m1, m2, m3) in rows if any((m1 or 0) > 0 or (m2 or 0) > 0 or (m3 or 0) > 0)]
+    if failures:
+        raise Exception(f"QA checks failed: {failures}")
 
 with DAG(
     dag_id="elt_listings",
-    description="ELT de listings: STG -> CORE -> GOLD -> QA (idempotente, con guardias y manejo de errores)",
+    description="ELT listings: STG -> CORE -> GOLD -> QA (idempotente)",
     start_date=datetime(2025, 9, 1),
-    schedule="@daily",
+    schedule_interval="@daily",
     catchup=False,
     max_active_runs=1,
-    default_args=default_args,
-    tags=["elt","listings"],
+    default_args=DEFAULT_ARGS,
+    tags=["elt", "listings"],
 ) as dag:
 
     start = EmptyOperator(task_id="start")
 
-    extract = PythonOperator(
-        task_id="extract_raw_listings",
-        python_callable=extract_listings,
-    )
-
-    guard_data = ShortCircuitOperator(
-        task_id="guard_has_fresh_data",
-        python_callable=has_fresh_data,
-    )
-
-    get_batch = PythonOperator(
-        task_id="get_batch_id",
-        python_callable=compute_batch_id,
-    )
-
-    # === STAGING (idempotente) ===
+    # --- STAGING ---
     with TaskGroup(group_id="staging") as staging:
         create_stg = SnowflakeOperator(
-            task_id="create_stg_objects",
+            task_id="create_stg",
             snowflake_conn_id="snowflake_default",
-            sql=[
-                "create schema if not exists STG;",
-                """
-                create or replace table STG.LISTINGS (
-                  id number, name string, host_id number, host_name string,
-                  neighbourhood_group string, neighbourhood string,
-                  latitude float, longitude float, room_type string,
-                  price float, minimum_nights number, number_of_reviews number,
-                  last_review date, reviews_per_month float,
-                  calculated_host_listings_count number, availability_365 number
-                );
-                """,
-            ],
+            sql=CREATE_STG_LISTINGS,  # se asume que dentro ya referenciás AIRBNB_DWH.STG
         )
-
-        # Ejemplo de idempotencia por batch_id:
-        # - Borramos/replaceamos solo registros del batch actual en una tabla staging temporal.
-        load_stage = SnowflakeOperator(
-            task_id="load_stage_idempotent",
+        load_stg = SnowflakeOperator(
+            task_id="load_stg",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            begin;
-
-            -- Tabla staging temporal para el batch
-            create or replace temporary table STG.LISTINGS_TMP like STG.LISTINGS;
-
-            -- Aquí normalmente harías COPY INTO desde un stage.
-            -- Para la demo, asumimos que STG.LISTINGS ya se llena por CSV externo o proceso previo.
-
-            commit;
-            """,
+            sql=LOAD_STG_LISTINGS_NOOP,  # idem
         )
+        create_stg >> load_stg
 
-        create_stg >> load_stage
+    guard_has_data = ShortCircuitOperator(
+        task_id="guard_has_stg_listings",
+        python_callable=lambda: table_has_rows(f"{SCHEMA_STG}.LISTINGS"),  # <- calificado
+    )
 
-    # === CORE (MERGE para upsert) ===
+    # --- CORE ---
     with TaskGroup(group_id="core") as core:
-        build_dims = SnowflakeOperator(
-            task_id="build_dimensions",
+        core_dims = SnowflakeOperator(
+            task_id="create_core_dims",
             snowflake_conn_id="snowflake_default",
-            sql=[
-                "create schema if not exists CORE;",
-                """
-                create or replace table CORE.DIM_ROOM_TYPE as
-                select room_type as room_type_key, room_type
-                from STG.LISTINGS
-                where room_type is not null
-                qualify row_number() over (partition by room_type) = 1;
-                """,
-            ],
+            sql=CREATE_CORE_DIMS,  # que ya crea en AIRBNB_DWH.CORE
         )
-
-        # Idempotente: MERGE (si existe listing_id → update; si no → insert)
         upsert_fact = SnowflakeOperator(
-            task_id="merge_fact_snapshot",
+            task_id="merge_fact_listings",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            create or replace table CORE.FACT_LISTINGS_SNAPSHOT like CORE.FACT_LISTINGS_SNAPSHOT;
-
-            merge into CORE.FACT_LISTINGS_SNAPSHOT t
-            using (
-              select
-                id as listing_id,
-                host_id::string as host_key,
-                neighbourhood_group as district_key,
-                neighbourhood_group || '|' || neighbourhood as neighbourhood_key,
-                room_type as room_type_key,
-                price::float as price,
-                availability_365::number as availability_365,
-                current_date() as snapshot_date
-              from STG.LISTINGS
-              where price >= 0 and availability_365 between 0 and 365
-            ) s
-            on t.listing_id = s.listing_id
-            when matched then update set
-              host_key = s.host_key,
-              district_key = s.district_key,
-              neighbourhood_key = s.neighbourhood_key,
-              room_type_key = s.room_type_key,
-              price = s.price,
-              availability_365 = s.availability_365,
-              snapshot_date = s.snapshot_date
-            when not matched then insert (
-              listing_id, host_key, district_key, neighbourhood_key, room_type_key,
-              price, availability_365, snapshot_date
-            ) values (
-              s.listing_id, s.host_key, s.district_key, s.neighbourhood_key, s.room_type_key,
-              s.price, s.availability_365, s.snapshot_date
-            );
-            """,
+            sql=MERGE_CORE_FACT_LISTINGS,
         )
+        core_dims >> upsert_fact
 
-        build_dims >> upsert_fact
-
-    # === GOLD (recreables/idempotentes) ===
+    # --- GOLD ---
     with TaskGroup(group_id="gold") as gold:
-        mart_roomtype = SnowflakeOperator(
-            task_id="mart_roomtype_supply_revenue",
+        marts = SnowflakeOperator(
+            task_id="create_gold_marts",
             snowflake_conn_id="snowflake_default",
-            sql="""
-            create schema if not exists GOLD;
-            create or replace table GOLD.MART_ROOMTYPE_SUPPLY_REVENUE as
-            select room_type_key as room_type,
-                   count(*) as listings,
-                   avg(price) as avg_price,
-                   sum(price * (365 - availability_365)) as revenue_est_total
-            from CORE.FACT_LISTINGS_SNAPSHOT
-            group by 1;
-            """,
+            sql=CREATE_GOLD_MARTS_LISTINGS,
         )
 
+    # --- QA counts (vistas de control) ---
     qa_counts = SnowflakeOperator(
-        task_id="qa_counts",
+        task_id="create_qa_counts",
         snowflake_conn_id="snowflake_default",
-        sql="""
-        create schema if not exists QA;
-        create or replace view QA.COUNTS as
-        select 'STG.LISTINGS' as object_name, count(*) as row_count from STG.LISTINGS
-        union all
-        select 'CORE.FACT_LISTINGS_SNAPSHOT', count(*) from CORE.FACT_LISTINGS_SNAPSHOT
-        union all
-        select 'GOLD.MART_ROOMTYPE_SUPPLY_REVENUE', count(*) from GOLD.MART_ROOMTYPE_SUPPLY_REVENUE;
+        sql=CREATE_QA_COUNTS_LISTINGS,
+    )
+
+    # --- QA check (falla si hay métricas > 0) ---
+    qa_check = PythonOperator(
+        task_id="qa_check",
+        python_callable=qa_check_fn,
+    )
+
+    # --- Persistencia histórica de QA (idempotente) ---
+    persist_qa_listings = SnowflakeOperator(
+        task_id="persist_qa_listings",
+        snowflake_conn_id="snowflake_default",
+        sql=[
+            f"""
+            DELETE FROM {SCHEMA_QA}.TEST_RUNS
+            WHERE dag_id='{{{{ dag.dag_id }}}}' AND run_id='{{{{ run_id }}}}';
+            """,
+            f"""
+            INSERT INTO {SCHEMA_QA}.TEST_RUNS(dag_id, run_id, checked_at, test_group, m1, m2, m3)
+            SELECT '{{{{ dag.dag_id }}}}', '{{{{ run_id }}}}', CURRENT_TIMESTAMP(), test, m1, m2, m3
+            FROM {SCHEMA_QA}.TEST_SUMMARY;
+            """
+        ],
+    )
+
+    # --- (Opcional) debug: cuántas filas se insertaron en esta corrida ---
+    debug_qa_insert = SnowflakeOperator(
+        task_id="debug_qa_insert",
+        snowflake_conn_id="snowflake_default",
+        sql=f"""
+            SELECT COUNT(*) AS rows_inserted_last_run
+            FROM {SCHEMA_QA}.TEST_RUNS
+            WHERE dag_id='{{{{ dag.dag_id }}}}' AND run_id='{{{{ run_id }}}}';
         """,
     )
 
-    cleanup = EmptyOperator(
-        task_id="cleanup",
-        trigger_rule="all_done"  # se ejecuta aunque falle algo antes (para liberar locks, tmp, etc.)
-    )
+    end = EmptyOperator(task_id="end", trigger_rule="all_done")
 
-    # Dependencias robustas
-    start >> extract >> guard_data >> get_batch >> staging >> core >> gold >> qa_counts >> cleanup
+    # Orquestación
+    start >> staging >> guard_has_data >> core >> gold >> qa_counts >> qa_check >> persist_qa_listings >> debug_qa_insert >> end

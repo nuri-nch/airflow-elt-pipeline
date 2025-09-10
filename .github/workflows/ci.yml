@@ -8,34 +8,36 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
 
-      - name: Install linters & test deps
+      - name: Install deps for lint/tests
         run: |
           python -m pip install --upgrade pip
           pip install ruff pytest
 
       - name: Ruff (lint)
-        run: |
-          ruff check .
+        run: ruff check .
 
-      - name: Pytest (unit tests)
-        run: |
-          pytest -q
+      - name: Pytest (unit)
+        run: pytest -q
 
+      # Validación real de DAGs con la imagen oficial de Airflow
       - name: Parse DAGs with Airflow image
         run: |
           docker pull apache/airflow:2.9.3-python3.10
-          docker run --rm ^
-            -v ${{ github.workspace }}/airflow/dags:/opt/airflow/dags ^
-            apache/airflow:2.9.3-python3.10 ^
+          docker run --rm \
+            -v ${{ github.workspace }}/airflow/dags:/opt/airflow/dags \
+            apache/airflow:2.9.3-python3.10 \
             bash -lc "airflow db init && airflow dags list"
-        shell: bash
+
+
+      - name: QA files present
+        run: |
+    test -f airflow/dags/utils/sql_queries.py || (echo "sql_queries.py missing" && exit 1)

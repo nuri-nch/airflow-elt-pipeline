@@ -1,0 +1,222 @@
+NEIGHBOURHOOD,AVG_PRICE
+Fort Wadsworth,800
+Woodrow,700
+Tribeca,490.638418079
+Sea Gate,487.857142857
+Riverdale,442.090909091
+Prince's Bay,409.5
+Battery Park City,367.557142857
+Flatiron District,341.925
+Randall Manor,336
+NoHo,295.717948718
+SoHo,287.103351955
+Midtown,282.719093851
+Neponsit,274.666666667
+West Village,267.682291667
+Greenwich Village,263.405612245
+Chelsea,249.738544474
+Willowbrook,249
+Theater District,248.013888889
+Nolita,230.138339921
+Financial District,225.490591398
+Gramercy,222.75443787
+Little Italy,222.066115702
+Murray Hill,220.958762887
+Breezy Point,213.333333333
+Cobble Hill,211.929292929
+Upper West Side,210.918315576
+Brooklyn Heights,209.064935065
+Hell's Kitchen,204.794177732
+Kips Bay,202.408510638
+DUMBO,196.305555556
+Civic Center,191.942307692
+Upper East Side,188.948275862
+Vinegar Hill,187.176470588
+Lower East Side,186.31284303
+East Village,186.083108473
+Jamaica Estates,182.947368421
+Clinton Hill,181.893356643
+Mill Basin,179.75
+Park Slope,176.312252964
+Boerum Hill,176.13559322
+Carroll Gardens,175.91416309
+Prospect Heights,173.37254902
+City Island,173
+Arverne,171.779220779
+Belle Harbor,171.5
+Stuyvesant Town,169.108108108
+Todt Hill,169
+Far Rockaway,165.862068966
+Columbia St,162.952380952
+Chinatown,161.497282609
+Grymes Hill,159.142857143
+Gowanus,158.801619433
+Bayside,157.948717949
+Lighthouse Hill,157.5
+Spuyten Duyvil,154.75
+Shore Acres,152.714285714
+Navy Yard,151.642857143
+Fort Greene,151.374233129
+Downtown Brooklyn,150.34939759
+South Slope,146.725352113
+Tottenville,144.857142857
+Greenpoint,144.822421525
+Bay Ridge,144.432624113
+Williamsburg,143.802806122
+Red Hook,143.455696203
+Bay Terrace,142
+Eastchester,141.692307692
+Eltingville,141.666666667
+Castleton Corners,139.75
+Windsor Terrace,138.993630573
+Unionport,137.142857143
+Holliswood,135.75
+East Harlem,133.198746643
+Rockaway Beach,132.178571429
+Jamaica Hills,132.125
+Brighton Beach,131.933333333
+Cypress Hills,128.903703704
+Long Island City,127.465549348
+Two Bridges,127.069444444
+Flatlands,126.43373494
+Coney Island,123.705882353
+Westchester Square,122.2
+West Farms,122
+Forest Hills,121.625
+Harlem,118.974040632
+Huguenot,118.333333333
+St. George,118.145833333
+Astoria,117.187777778
+Howard Beach,115.4
+Arrochar,115
+Morningside Heights,114.783236994
+Van Nest,113.818181818
+Roosevelt Island,113.25974026
+Sunset Park,113.041025641
+Clason Point,112.761904762
+Crown Heights,112.480179028
+Kew Gardens Hills,112.307692308
+Rosebank,111.857142857
+Prospect-Lefferts Gardens,110.401869159
+Middle Village,109.580645161
+Bedford-Stuyvesant,107.67824448
+Whitestone,107.545454545
+Bergen Beach,106.7
+Briarwood,105.875
+Sheepshead Bay,105.774390244
+Pelham Bay,105
+Canarsie,104.367346939
+East Flatbush,104.222
+Manhattan Beach,103.5
+"Bay Terrace, Staten Island",102.5
+New Brighton,101.8
+St. Albans,100.828947368
+Great Kills,100.6
+Howland Hook,100
+Fresh Meadows,99.5
+Bellerose,99.357142857
+Stapleton,98.962962963
+Williamsbridge,96.75
+Jamaica,95.770562771
+Laurelton,95.333333333
+Ditmars Steinway,95.029126214
+Edgemere,94.727272727
+Mariners Harbor,94.625
+Springfield Gardens,94.235294118
+Fort Hamilton,93.818181818
+Pelham Gardens,93.607142857
+Flushing,93.514084507
+Dyker Heights,93.416666667
+Kensington,92.885714286
+Flatbush,92.212560386
+Longwood,91.919354839
+Midland Beach,91.833333333
+Throgs Neck,91.041666667
+Glendale,90.796296296
+Port Richmond,90.111111111
+Washington Heights,89.610678532
+South Beach,89.25
+Marble Hill,89.166666667
+Mott Haven,88.916666667
+Inwood,88.896825397
+Hollis,88.642857143
+Kew Gardens,88.375
+College Point,88
+Allerton,87.595238095
+Bayswater,87.470588235
+Claremont Village,87.464285714
+Richmond Hill,87.117021277
+Concourse,86.18
+Wakefield,85.58
+East New York,85.426605505
+Ozone Park,85.274193548
+Woodside,85.09787234
+East Morrisania,85
+Clifton,84.933333333
+Sunnyside,84.865013774
+Bushwick,84.80040568
+Queens Village,83.933333333
+Rego Park,83.877358491
+Maspeth,83.645454545
+Morrisania,83.444444444
+Melrose,83.3
+Douglaston,82.75
+South Ozone Park,82.4
+Edenwald,82
+Bath Beach,81.764705882
+Cambria Heights,81.730769231
+Oakwood,81.2
+East Elmhurst,81.183783784
+Jackson Heights,80.897849462
+West Brighton,80.555555556
+Elmhurst,80.459915612
+Midwood,80.339449541
+North Riverdale,79.9
+Port Morris,79.891304348
+Dongan Hills,79.428571429
+Gravesend,79.014705882
+Richmondtown,78
+Kingsbridge,77.928571429
+Mount Hope,77.5
+Co-op City,77.5
+Ridgewood,77.184397163
+Belmont,77.125
+Morris Heights,76.941176471
+Rosedale,76.694915254
+Brownsville,76.459016393
+Tompkinsville,76.19047619
+New Springville,76
+Bensonhurst,75.786666667
+Norwood,75.548387097
+Baychester,75.428571429
+Little Neck,75.2
+Fieldston,75.083333333
+Rossville,75
+Concourse Village,73.78125
+Westerleigh,71.5
+Highbridge,71.111111111
+Silver Lake,70
+University Heights,69.571428571
+Fordham,69.444444444
+Morris Park,69.333333333
+Schuylerville,69.230769231
+Parkchester,69.076923077
+Graniteville,68.666666667
+Emerson Hill,68.2
+Arden Heights,67.25
+Woodhaven,67.170454545
+Olinville,64
+Borough Park,63.066176471
+Castle Hill,63
+Woodlawn,60.090909091
+Corona,59.171875
+Mount Eden,58.5
+Concord,58.192307692
+Grant City,57.666666667
+New Dorp Beach,57.4
+Bronxdale,57.105263158
+New Dorp,57
+Soundview,53.466666667
+Tremont,51.545454545
+Hunts Point,50.5
+Bull's Head,47.333333333
